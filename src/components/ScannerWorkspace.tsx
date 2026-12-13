@@ -76,6 +76,7 @@ export function ScannerWorkspace({
   const [cleanedPreviewUrl, setCleanedPreviewUrl] = useState<string | null>(null);
   const [showCleanedPreview, setShowCleanedPreview] = useState(false);
   const [isDissolving, setIsDissolving] = useState(false);
+  const imageUrlsRef = useRef(new Set<string>());
   const lastImageRef = useRef<{ blob: Blob; label: string } | null>(null);
   const [serverVisionStatus, setServerVisionStatus] = useState<{
     hasGemini: boolean;
@@ -102,13 +103,13 @@ export function ScannerWorkspace({
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
 
-  // Revoke object URLs on cleanup
+  // Keep preview URLs alive while either image toggle can still reference them.
   useEffect(() => {
     return () => {
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
-      if (cleanedPreviewUrl) URL.revokeObjectURL(cleanedPreviewUrl);
+      imageUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+      imageUrlsRef.current.clear();
     };
-  }, [previewUrl, cleanedPreviewUrl]);
+  }, []);
 
   // Check if Vercel server environment keys are configured
   useEffect(() => {
@@ -141,16 +142,23 @@ export function ScannerWorkspace({
     async (blob: Blob, label: string) => {
       lastImageRef.current = { blob, label };
       const nextUrl = URL.createObjectURL(blob);
+      imageUrlsRef.current.add(nextUrl);
       setPreviewUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
+        if (prev) {
+          URL.revokeObjectURL(prev);
+          imageUrlsRef.current.delete(prev);
+        }
         return nextUrl;
       });
       setCleanedPreviewUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
+        if (prev) {
+          URL.revokeObjectURL(prev);
+          imageUrlsRef.current.delete(prev);
+        }
         return null;
       });
       setShowCleanedPreview(false);
-      setIsDissolving(settings.removeBackground && !reduce);
+      setIsDissolving(false);
       setErrorMsg(null);
       setIsScanning(true);
       setSelectedWord(null);
@@ -172,7 +180,13 @@ export function ScannerWorkspace({
 
         if (result.cleanedPreviewBlob) {
           const cleanUrl = URL.createObjectURL(result.cleanedPreviewBlob);
+          imageUrlsRef.current.add(cleanUrl);
           setCleanedPreviewUrl(cleanUrl);
+          if (settings.removeBackground && !reduce) {
+            setIsDissolving(true);
+            await new Promise((resolve) => window.setTimeout(resolve, 1800));
+            setIsDissolving(false);
+          }
         }
 
         setScanResult(result);
@@ -384,8 +398,14 @@ export function ScannerWorkspace({
   }, [scanResult, filterTab, searchQuery]);
 
   const resetScanner = () => {
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    if (cleanedPreviewUrl) URL.revokeObjectURL(cleanedPreviewUrl);
+    if (previewUrl) {
+      URL.revokeObjectURL(previewUrl);
+      imageUrlsRef.current.delete(previewUrl);
+    }
+    if (cleanedPreviewUrl) {
+      URL.revokeObjectURL(cleanedPreviewUrl);
+      imageUrlsRef.current.delete(cleanedPreviewUrl);
+    }
     lastImageRef.current = null;
     setPreviewUrl(null);
     setCleanedPreviewUrl(null);
@@ -725,6 +745,8 @@ export function ScannerWorkspace({
                         className="pointer-events-none absolute inset-0 bg-contain bg-center bg-no-repeat"
                         style={{
                           backgroundImage: `url("${previewUrl}")`,
+                          maskImage: "repeating-conic-gradient(#000 0% 25%, transparent 0% 50%) 0 / 18px 18px",
+                          WebkitMaskImage: "repeating-conic-gradient(#000 0% 25%, transparent 0% 50%) 0 / 18px 18px",
                           animation: "photo-dissolve 1800ms steps(8, end) forwards",
                         }}
                       />

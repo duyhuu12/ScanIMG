@@ -32,7 +32,7 @@ body {
   font-family: var(--font-mono);
 }
 @keyframes photo-dissolve {
-  0% { opacity: 1; filter: none; }
-  35% { opacity: 0.9; filter: blur(1px); }
-  100% { opacity: 0; filter: blur(7px); }
+  0% { opacity: 1; filter: none; mask-size: 18px 18px; -webkit-mask-size: 18px 18px; }
+  45% { opacity: 1; filter: blur(1px); mask-size: 42px 42px; -webkit-mask-size: 42px 42px; }
+  100% { opacity: 0; filter: blur(5px); mask-size: 100px 100px; -webkit-mask-size: 100px 100px; }
 }
