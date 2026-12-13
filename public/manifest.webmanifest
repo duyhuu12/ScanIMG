@@ -1,0 +1,18 @@
+{
+  "name": "HanziLens - Quét ảnh từ vựng tiếng Trung",
+  "short_name": "HanziLens",
+  "description": "Quét ảnh chụp chữ Hán để tách từ vựng, tra Pinyin, nghe phát âm và lưu thẻ học tiếng Trung trên mọi nền tảng.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FAF9F6",
+  "theme_color": "#0E7C5B",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
