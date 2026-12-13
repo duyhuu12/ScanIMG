@@ -45,6 +45,7 @@ import type {
   ScannerSettings,
   VocabEntry,
 } from "@/lib/types";
+import { BackgroundDissolveCanvas } from "./BackgroundDissolveCanvas";
 
 interface ScannerWorkspaceProps {
   settings: ScannerSettings;
@@ -57,6 +58,71 @@ interface ScannerWorkspaceProps {
 }
 
 type FilterTab = "all" | "dict" | "hsk12" | "hsk34";
+
+async function makeTransparentForeground(source: Blob): Promise<Blob> {
+  const url = URL.createObjectURL(source);
+  try {
+    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const element = new Image();
+      element.onload = () => resolve(element);
+      element.onerror = () => reject(new Error("Could not load processed image"));
+      element.src = url;
+    });
+    const canvas = document.createElement("canvas");
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) throw new Error("Canvas 2D context unavailable");
+    context.drawImage(image, 0, 0);
+    const frame = context.getImageData(0, 0, canvas.width, canvas.height);
+    const { data } = frame;
+    const width = canvas.width;
+    const height = canvas.height;
+    const pixelCount = width * height;
+    // Estimate the background from a thin border. Flood only connected pixels
+    // that match it, so enclosed light areas inside the object remain opaque.
+    const step = Math.max(1, Math.floor(Math.min(width, height) / 180));
+    let red = 0, green = 0, blue = 0, samples = 0;
+    for (let x = 0; x < width; x += step) for (const y of [0, height - 1]) {
+      const p = (y * width + x) * 4; red += data[p]; green += data[p + 1]; blue += data[p + 2]; samples++;
+    }
+    for (let y = step; y < height - 1; y += step) for (const x of [0, width - 1]) {
+      const p = (y * width + x) * 4; red += data[p]; green += data[p + 1]; blue += data[p + 2]; samples++;
+    }
+    red /= samples; green /= samples; blue /= samples;
+    const visited = new Uint8Array(pixelCount);
+    const queue = new Int32Array(pixelCount);
+    let head = 0, tail = 0;
+    const matchesBackground = (index: number) => {
+      const p = index * 4;
+      const dr = data[p] - red, dg = data[p + 1] - green, db = data[p + 2] - blue;
+      return dr * dr + dg * dg + db * db < 58 * 58;
+    };
+    const enqueue = (index: number) => {
+      if (index < 0 || index >= pixelCount || visited[index] || !matchesBackground(index)) return;
+      visited[index] = 1;
+      queue[tail++] = index;
+    };
+    for (let x = 0; x < width; x += step) { enqueue(x); enqueue((height - 1) * width + x); }
+    for (let y = 0; y < height; y += step) { enqueue(y * width); enqueue(y * width + width - 1); }
+    while (head < tail) {
+      const index = queue[head++];
+      const p = index * 4;
+      data[p + 3] = 0;
+      const x = index % width;
+      if (x > 0) enqueue(index - 1);
+      if (x + 1 < width) enqueue(index + 1);
+      if (index >= width) enqueue(index - width);
+      if (index + width < pixelCount) enqueue(index + width);
+    }
+    context.putImageData(frame, 0, 0);
+    return await new Promise<Blob>((resolve, reject) =>
+      canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("Could not create cutout")), "image/png")
+    );
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
 
 export function ScannerWorkspace({
   settings,
@@ -74,8 +140,10 @@ export function ScannerWorkspace({
 
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [cleanedPreviewUrl, setCleanedPreviewUrl] = useState<string | null>(null);
+  const [foregroundPreviewUrl, setForegroundPreviewUrl] = useState<string | null>(null);
   const [showCleanedPreview, setShowCleanedPreview] = useState(false);
   const [isDissolving, setIsDissolving] = useState(false);
+  const [dissolveReplayKey, setDissolveReplayKey] = useState(0);
   const imageUrlsRef = useRef(new Set<string>());
   const lastImageRef = useRef<{ blob: Blob; label: string } | null>(null);
   const [serverVisionStatus, setServerVisionStatus] = useState<{
@@ -157,6 +225,13 @@ export function ScannerWorkspace({
         }
         return null;
       });
+      setForegroundPreviewUrl((prev) => {
+        if (prev) {
+          URL.revokeObjectURL(prev);
+          imageUrlsRef.current.delete(prev);
+        }
+        return null;
+      });
       setShowCleanedPreview(false);
       setIsDissolving(false);
       setErrorMsg(null);
@@ -182,10 +257,21 @@ export function ScannerWorkspace({
           const cleanUrl = URL.createObjectURL(result.cleanedPreviewBlob);
           imageUrlsRef.current.add(cleanUrl);
           setCleanedPreviewUrl(cleanUrl);
-          if (settings.removeBackground && !reduce) {
-            setIsDissolving(true);
-            await new Promise((resolve) => window.setTimeout(resolve, 1800));
-            setIsDissolving(false);
+          if (settings.removeBackground) {
+            try {
+              const foregroundBlob = await makeTransparentForeground(blob);
+              const foregroundUrl = URL.createObjectURL(foregroundBlob);
+              imageUrlsRef.current.add(foregroundUrl);
+              setForegroundPreviewUrl(foregroundUrl);
+              setShowCleanedPreview(true);
+              if (!reduce) {
+                setIsDissolving(true);
+                await new Promise((resolve) => window.setTimeout(resolve, 1200));
+                setIsDissolving(false);
+              }
+            } catch {
+              // Keep the regular processed preview available if cutout creation fails.
+            }
           }
         }
 
@@ -406,9 +492,14 @@ export function ScannerWorkspace({
       URL.revokeObjectURL(cleanedPreviewUrl);
       imageUrlsRef.current.delete(cleanedPreviewUrl);
     }
+    if (foregroundPreviewUrl) {
+      URL.revokeObjectURL(foregroundPreviewUrl);
+      imageUrlsRef.current.delete(foregroundPreviewUrl);
+    }
     lastImageRef.current = null;
     setPreviewUrl(null);
     setCleanedPreviewUrl(null);
+    setForegroundPreviewUrl(null);
     setShowCleanedPreview(false);
     setScanResult(null);
     setErrorMsg(null);
@@ -732,21 +823,28 @@ export function ScannerWorkspace({
                   <div className="relative overflow-hidden rounded-xl border border-stone-200 bg-stone-100 dark:border-zinc-800 dark:bg-zinc-950">
                     <img
                       src={
-                        showCleanedPreview && cleanedPreviewUrl
-                          ? cleanedPreviewUrl
-                          : previewUrl
+                        isDissolving && foregroundPreviewUrl
+                          ? foregroundPreviewUrl
+                          : showCleanedPreview && (foregroundPreviewUrl || cleanedPreviewUrl)
+                            ? foregroundPreviewUrl || cleanedPreviewUrl!
+                            : previewUrl
                       }
                       alt="Ảnh đang quét từ vựng tiếng Trung"
                       className="max-h-[340px] w-full object-contain"
                     />
-                    {isDissolving && !reduce && (
+                    {showCleanedPreview && foregroundPreviewUrl && (
+                      <BackgroundDissolveCanvas originalImage={previewUrl} segmentedObjectImage={foregroundPreviewUrl} replayKey={dissolveReplayKey} />
+                    )}
+                    {false && isDissolving && (
                       <div
                         aria-hidden="true"
                         className="pointer-events-none absolute inset-0 bg-contain bg-center bg-no-repeat"
                         style={{
                           backgroundImage: `url("${previewUrl}")`,
-                          maskImage: "repeating-conic-gradient(#000 0% 25%, transparent 0% 50%) 0 / 18px 18px",
-                          WebkitMaskImage: "repeating-conic-gradient(#000 0% 25%, transparent 0% 50%) 0 / 18px 18px",
+                          maskImage: "repeating-conic-gradient(#000 0% 25%, transparent 0% 50%)",
+                          WebkitMaskImage: "repeating-conic-gradient(#000 0% 25%, transparent 0% 50%)",
+                          maskSize: "18px 18px",
+                          WebkitMaskSize: "18px 18px",
                           animation: "photo-dissolve 1800ms steps(8, end) forwards",
                         }}
                       />
@@ -782,6 +880,9 @@ export function ScannerWorkspace({
                         <span className="text-xs text-stone-500 dark:text-zinc-400">
                           Đang hiển thị ảnh gốc
                         </span>
+                      )}
+                      {foregroundPreviewUrl && (
+                        <button type="button" onClick={() => setDissolveReplayKey((key) => key + 1)} className="inline-flex h-9 items-center gap-1.5 rounded-full border border-stone-300 bg-[#FAF9F6] px-3 text-xs font-medium text-stone-700 hover:border-[#0E7C5B] dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200">Replay Effect</button>
                       )}
 
                       {lastImageRef.current && (

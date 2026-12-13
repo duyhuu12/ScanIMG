@@ -1,0 +1,6 @@
+import { AppShell } from "@/components/AppShell";
+import { Footer } from "@/components/Footer";
+
+export default function ScannerPage() {
+  return <div className="flex min-h-[100dvh] flex-col"><div className="flex-1"><AppShell /></div><Footer /></div>;
+}
