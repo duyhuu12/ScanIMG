@@ -79,15 +79,16 @@ async function makeTransparentForeground(source: Blob): Promise<Blob> {
     const width = canvas.width;
     const height = canvas.height;
     const pixelCount = width * height;
-    // Estimate the background from a thin border. Flood only connected pixels
-    // that match it, so enclosed light areas inside the object remain opaque.
-    const step = Math.max(1, Math.floor(Math.min(width, height) / 180));
+    // Seed the selection from the image center. This intentionally favors one
+    // central subject instead of preserving every foreground item in the frame.
+    const centerX = Math.floor(width / 2);
+    const centerY = Math.floor(height / 2);
     let red = 0, green = 0, blue = 0, samples = 0;
-    for (let x = 0; x < width; x += step) for (const y of [0, height - 1]) {
-      const p = (y * width + x) * 4; red += data[p]; green += data[p + 1]; blue += data[p + 2]; samples++;
-    }
-    for (let y = step; y < height - 1; y += step) for (const x of [0, width - 1]) {
-      const p = (y * width + x) * 4; red += data[p]; green += data[p + 1]; blue += data[p + 2]; samples++;
+    for (let y = Math.max(0, centerY - 2); y <= Math.min(height - 1, centerY + 2); y++) {
+      for (let x = Math.max(0, centerX - 2); x <= Math.min(width - 1, centerX + 2); x++) {
+        const p = (y * width + x) * 4;
+        red += data[p]; green += data[p + 1]; blue += data[p + 2]; samples++;
+      }
     }
     red /= samples; green /= samples; blue /= samples;
     const visited = new Uint8Array(pixelCount);
@@ -96,15 +97,14 @@ async function makeTransparentForeground(source: Blob): Promise<Blob> {
     const matchesBackground = (index: number) => {
       const p = index * 4;
       const dr = data[p] - red, dg = data[p + 1] - green, db = data[p + 2] - blue;
-      return dr * dr + dg * dg + db * db < 58 * 58;
+      return dr * dr + dg * dg + db * db < 118 * 118;
     };
     const enqueue = (index: number) => {
       if (index < 0 || index >= pixelCount || visited[index] || !matchesBackground(index)) return;
       visited[index] = 1;
       queue[tail++] = index;
     };
-    for (let x = 0; x < width; x += step) { enqueue(x); enqueue((height - 1) * width + x); }
-    for (let y = 0; y < height; y += step) { enqueue(y * width); enqueue(y * width + width - 1); }
+    enqueue(centerY * width + centerX);
     while (head < tail) {
       const index = queue[head++];
       const p = index * 4;
