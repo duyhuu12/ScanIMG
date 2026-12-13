@@ -12,9 +12,10 @@ import {
 interface NavbarProps {
   savedCount: number;
   onScanCtaClick: () => void;
+  activeTab: "scanner" | "scenarios" | "deck";
 }
 
-export function Navbar({ savedCount, onScanCtaClick }: NavbarProps) {
+export function Navbar({ savedCount, onScanCtaClick, activeTab }: NavbarProps) {
   const [isDark, setIsDark] = useState(false);
 
   useEffect(() => {
@@ -53,20 +54,23 @@ export function Navbar({ savedCount, onScanCtaClick }: NavbarProps) {
           className="hidden md:flex items-center gap-7 text-sm font-medium text-stone-700 dark:text-zinc-300"
         >
           <a
-            href="#scanner"
-            className="hover:text-[#0E7C5B] dark:hover:text-emerald-400 transition-colors whitespace-nowrap"
+            href="/scanner"
+            aria-current={activeTab === "scanner" ? "page" : undefined}
+            className={`transition-colors whitespace-nowrap ${activeTab === "scanner" ? "text-[#0E7C5B] dark:text-emerald-400" : "hover:text-[#0E7C5B] dark:hover:text-emerald-400"}`}
           >
             Máy quét ảnh
           </a>
           <a
-            href="#scenarios"
-            className="hover:text-[#0E7C5B] dark:hover:text-emerald-400 transition-colors whitespace-nowrap"
+            href="/scenarios"
+            aria-current={activeTab === "scenarios" ? "page" : undefined}
+            className={`transition-colors whitespace-nowrap ${activeTab === "scenarios" ? "text-[#0E7C5B] dark:text-emerald-400" : "hover:text-[#0E7C5B] dark:hover:text-emerald-400"}`}
           >
             Ứng dụng thực tế
           </a>
           <a
-            href="#deck"
-            className="flex items-center gap-1.5 hover:text-[#0E7C5B] dark:hover:text-emerald-400 transition-colors whitespace-nowrap"
+            href="/deck"
+            aria-current={activeTab === "deck" ? "page" : undefined}
+            className={`flex items-center gap-1.5 transition-colors whitespace-nowrap ${activeTab === "deck" ? "text-[#0E7C5B] dark:text-emerald-400" : "hover:text-[#0E7C5B] dark:hover:text-emerald-400"}`}
           >
             <span>Sổ từ vựng</span>
             {savedCount > 0 && (
@@ -108,21 +112,21 @@ export function Navbar({ savedCount, onScanCtaClick }: NavbarProps) {
         className="fixed inset-x-0 bottom-0 z-40 flex h-16 items-center justify-around border-t border-stone-200 bg-[#FAF9F6]/95 px-2 backdrop-blur-md md:hidden dark:border-zinc-800 dark:bg-[#121413]/95"
       >
         <a
-          href="#scanner"
+          href="/scanner"
           className="flex flex-col items-center justify-center gap-1 px-3 py-1.5 text-xs font-medium text-stone-700 hover:text-[#0E7C5B] dark:text-zinc-300 dark:hover:text-emerald-400"
         >
           <Camera size={20} weight="regular" aria-hidden="true" />
           <span>Máy quét</span>
         </a>
         <a
-          href="#scenarios"
+          href="/scenarios"
           className="flex flex-col items-center justify-center gap-1 px-3 py-1.5 text-xs font-medium text-stone-700 hover:text-[#0E7C5B] dark:text-zinc-300 dark:hover:text-emerald-400"
         >
           <Scan size={20} weight="regular" aria-hidden="true" />
           <span>Tình huống</span>
         </a>
         <a
-          href="#deck"
+          href="/deck"
           className="relative flex flex-col items-center justify-center gap-1 px-3 py-1.5 text-xs font-medium text-stone-700 hover:text-[#0E7C5B] dark:text-zinc-300 dark:hover:text-emerald-400"
         >
           <BookBookmark size={20} weight="regular" aria-hidden="true" />

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { analyzeVocabularyFromText } from "@/lib/chinese-analyzer";
 import {
   DEFAULT_SETTINGS,
@@ -22,6 +23,9 @@ import { ScenariosBento } from "./ScenariosBento";
 import { ScannerWorkspace } from "./ScannerWorkspace";
 
 export function AppShell() {
+  const pathname = usePathname();
+  const router = useRouter();
+  const activeTab = pathname === "/deck" ? "deck" : pathname === "/scenarios" ? "scenarios" : "scanner";
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [savedCards, setSavedCards] = useState<SavedFlashcard[]>([]);
   const [settings, setSettings] = useState<ScannerSettings>(DEFAULT_SETTINGS);
@@ -117,20 +121,20 @@ export function AppShell() {
   }, []);
 
   const handleScanCtaClick = useCallback(() => {
-    const el = document.getElementById("scanner");
-    if (el) {
-      el.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
-  }, []);
+    if (pathname !== "/scanner") router.push("/scanner");
+    else document.getElementById("scanner")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [pathname, router]);
 
   return (
     <>
       <Navbar
         savedCount={savedCards.length}
         onScanCtaClick={handleScanCtaClick}
+        activeTab={activeTab}
       />
 
-      <main>
+      <main className="min-h-[calc(100dvh-4rem)]">
+        {activeTab === "scanner" && <>
         <HeroSection onScanCtaClick={handleScanCtaClick} />
 
         <ScannerWorkspace
@@ -143,16 +147,18 @@ export function AppShell() {
           fileInputRef={fileInputRef}
         />
 
-        <ScenariosBento />
+        </>}
 
-        <FlashcardDeck
+        {activeTab === "scenarios" && <ScenariosBento />}
+
+        {activeTab === "deck" && <FlashcardDeck
           cards={savedCards}
           speechRate={settings.speechRate}
           showToneColors={settings.showToneColors}
           onUpdateMastery={handleUpdateMastery}
           onDeleteCard={handleDeleteCard}
           onLoadStarterDeck={handleLoadStarterDeck}
-        />
+        />}
       </main>
     </>
   );
