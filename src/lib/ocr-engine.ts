@@ -40,7 +40,7 @@ interface VisionJsonPayload {
 }
 
 const VISION_PROMPT =
-  'Extract all Chinese text from the image and return valid JSON only with this exact shape: {"rawText": "...", "lines": ["..."], "vocab": [{"hanzi": "...", "meaningVi": "...", "partOfSpeech": "...", "hskLevel": 1, "exampleZh": "...", "exampleVi": "..."}]}. Translate meanings into natural Vietnamese.';
+  'Extract all Chinese text from the image. If the image has no Chinese text, identify the main visible objects in the photo and provide their Chinese vocabulary words. Return valid JSON only with this exact shape: {"rawText": "...", "lines": ["..."], "vocab": [{"hanzi": "...", "meaningVi": "...", "partOfSpeech": "...", "hskLevel": 1, "exampleZh": "...", "exampleVi": "..."}]}. Translate meanings into natural Vietnamese.';
 
 async function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -184,7 +184,7 @@ export async function runAiVisionScan(
     const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
     if (!match) throw new Error("Định dạng ảnh không hợp lệ.");
 
-    const model = settings.aiModel.trim() || "gemini-2.5-flash";
+    const model = settings.aiModel.trim() || "gemini-4-hydrogen";
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
         apiKey

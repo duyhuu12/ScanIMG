@@ -567,7 +567,7 @@ export function ScannerWorkspace({
                     const provider = e.target.value as AiProvider;
                     const defaultModel =
                       provider === "gemini"
-                        ? "gemini-2.5-flash"
+                        ? "gemini-4-hydrogen"
                         : provider === "openai"
                         ? "gpt-4o-mini"
                         : settings.aiModel;
@@ -634,7 +634,7 @@ export function ScannerWorkspace({
                       onChange={(e) =>
                         onUpdateSettings({ ...settings, aiModel: e.target.value })
                       }
-                      placeholder="Tên model (vd: gemini-2.5-flash hoặc gpt-4o-mini)"
+                      placeholder="Tên model (vd: gemini-4-hydrogen hoặc gpt-4o-mini)"
                       aria-label="Tên model Vision"
                       className="h-10 rounded-xl border border-stone-300 bg-[#FAF9F6] px-3 font-mono-meta text-xs text-[#181A18] placeholder:text-stone-500 focus:border-[#0E7C5B] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500"
                     />

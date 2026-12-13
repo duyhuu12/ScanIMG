@@ -12,7 +12,7 @@ export const DEFAULT_SETTINGS: ScannerSettings = {
   aiProvider: "local",
   aiApiEndpoint: "",
   aiApiKey: "",
-  aiModel: "gemini-2.5-flash",
+  aiModel: "gemini-4-hydrogen",
 };
 
 export function loadFlashcards(): SavedFlashcard[] {
