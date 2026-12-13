@@ -3,16 +3,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence, useReducedMotion } from "motion/react";
 import {
+  ArrowsClockwise,
   BookmarkSimple,
   Camera,
   Check,
   ClipboardText,
   Eraser,
+  Eye,
   Faders,
   Image as ImageIcon,
   MagnifyingGlass,
   PencilSimple,
   SlidersHorizontal,
+  Sparkle,
   SpeakerHigh,
   UploadSimple,
   WarningCircle,
@@ -36,6 +39,7 @@ import {
   type SamplePhotoSpec,
 } from "@/lib/sample-images";
 import type {
+  AiProvider,
   SavedFlashcard,
   ScanResult,
   ScannerSettings,
@@ -69,6 +73,13 @@ export function ScannerWorkspace({
   const streamRef = useRef<MediaStream | null>(null);
 
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [cleanedPreviewUrl, setCleanedPreviewUrl] = useState<string | null>(null);
+  const [showCleanedPreview, setShowCleanedPreview] = useState(false);
+  const lastImageRef = useRef<{ blob: Blob; label: string } | null>(null);
+  const [serverVisionStatus, setServerVisionStatus] = useState<{
+    hasGemini: boolean;
+    hasOpenAI: boolean;
+  } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
   const [progress, setProgress] = useState<OcrProgressUpdate | null>(null);
@@ -90,12 +101,23 @@ export function ScannerWorkspace({
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
 
-  // Revoke object URL on cleanup
+  // Revoke object URLs on cleanup
   useEffect(() => {
     return () => {
       if (previewUrl) URL.revokeObjectURL(previewUrl);
+      if (cleanedPreviewUrl) URL.revokeObjectURL(cleanedPreviewUrl);
     };
-  }, [previewUrl]);
+  }, [previewUrl, cleanedPreviewUrl]);
+
+  // Check if Vercel server environment keys are configured
+  useEffect(() => {
+    fetch("/api/vision")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data) setServerVisionStatus(data);
+      })
+      .catch(() => {});
+  }, []);
 
   const stopCameraStream = useCallback(() => {
     if (streamRef.current) {
@@ -116,11 +138,17 @@ export function ScannerWorkspace({
 
   const processImageBlob = useCallback(
     async (blob: Blob, label: string) => {
+      lastImageRef.current = { blob, label };
       const nextUrl = URL.createObjectURL(blob);
       setPreviewUrl((prev) => {
         if (prev) URL.revokeObjectURL(prev);
         return nextUrl;
       });
+      setCleanedPreviewUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return null;
+      });
+      setShowCleanedPreview(false);
       setErrorMsg(null);
       setIsScanning(true);
       setSelectedWord(null);
@@ -128,9 +156,7 @@ export function ScannerWorkspace({
       setIsEditingText(false);
 
       try {
-        const useAi =
-          Boolean(settings.aiApiKey.trim()) &&
-          Boolean(settings.aiApiEndpoint.trim());
+        const useAi = settings.aiProvider !== "local";
 
         const result = useAi
           ? await runAiVisionScan(blob, label, settings, setProgress)
@@ -138,8 +164,14 @@ export function ScannerWorkspace({
               blob,
               label,
               settings.ocrScript,
+              settings.removeBackground,
               setProgress
             );
+
+        if (result.cleanedPreviewBlob) {
+          const cleanUrl = URL.createObjectURL(result.cleanedPreviewBlob);
+          setCleanedPreviewUrl(cleanUrl);
+        }
 
         setScanResult(result);
         setEditableText(result.rawText);
@@ -147,7 +179,7 @@ export function ScannerWorkspace({
 
         if (result.vocab.length === 0) {
           setErrorMsg(
-            "Không tìm thấy chữ Hán rõ ràng trong ảnh này. Hãy thử chụp gần hơn, đủ sáng hơn hoặc dùng nút Sửa văn bản để nhập thủ công."
+            "Không tìm thấy chữ Hán rõ ràng trong ảnh này. Hãy thử bật hoặc tắt Xóa nền, chụp gần hơn hoặc dùng nút Sửa văn bản."
           );
         }
       } catch (err) {
@@ -350,7 +382,11 @@ export function ScannerWorkspace({
 
   const resetScanner = () => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
+    if (cleanedPreviewUrl) URL.revokeObjectURL(cleanedPreviewUrl);
+    lastImageRef.current = null;
     setPreviewUrl(null);
+    setCleanedPreviewUrl(null);
+    setShowCleanedPreview(false);
     setScanResult(null);
     setErrorMsg(null);
     setSelectedWord(null);
@@ -393,14 +429,35 @@ export function ScannerWorkspace({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowSettings((s) => !s)}
-          className="inline-flex h-10 self-start sm:self-auto items-center gap-2 rounded-full border border-stone-300 bg-white px-4 text-sm font-medium text-stone-700 transition-all hover:border-stone-400 active:scale-[0.98] whitespace-nowrap dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-zinc-600"
-        >
-          <SlidersHorizontal size={16} weight="regular" aria-hidden="true" />
-          <span>Tùy chỉnh OCR</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              onUpdateSettings({
+                ...settings,
+                removeBackground: !settings.removeBackground,
+              })
+            }
+            aria-pressed={settings.removeBackground}
+            className={`inline-flex h-10 items-center gap-2 rounded-full border px-4 text-xs font-semibold transition-all active:scale-[0.98] whitespace-nowrap ${
+              settings.removeBackground
+                ? "border-[#0E7C5B] bg-emerald-700/10 text-[#0E7C5B] dark:border-emerald-400 dark:bg-emerald-400/15 dark:text-emerald-300"
+                : "border-stone-300 bg-white text-stone-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+            }`}
+          >
+            <Sparkle size={15} weight={settings.removeBackground ? "fill" : "regular"} aria-hidden="true" />
+            <span>Xóa nền: {settings.removeBackground ? "Bật" : "Tắt"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowSettings((s) => !s)}
+            className="inline-flex h-10 items-center gap-2 rounded-full border border-stone-300 bg-white px-4 text-sm font-medium text-stone-700 transition-all hover:border-stone-400 active:scale-[0.98] whitespace-nowrap dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-zinc-600"
+          >
+            <SlidersHorizontal size={16} weight="regular" aria-hidden="true" />
+            <span>Tùy chỉnh OCR & AI</span>
+          </button>
+        </div>
       </div>
 
       {/* Collapsible Settings Panel */}
@@ -498,32 +555,97 @@ export function ScannerWorkspace({
 
               <div className="flex flex-col gap-2">
                 <label
-                  htmlFor="ai-endpoint-input"
+                  htmlFor="ai-provider-select"
                   className="text-xs font-semibold uppercase tracking-wider text-stone-700 dark:text-zinc-300"
                 >
-                  AI Vision API (Tùy chọn cho chữ viết tay)
+                  Bộ máy nhận diện (OCR / AI Vision)
                 </label>
-                <input
-                  id="ai-endpoint-input"
-                  type="url"
-                  value={settings.aiApiEndpoint}
-                  onChange={(e) =>
-                    onUpdateSettings({ ...settings, aiApiEndpoint: e.target.value })
-                  }
-                  placeholder="https://api.openai.com/v1"
-                  className="h-11 rounded-xl border border-stone-300 bg-[#FAF9F6] px-3 text-sm text-[#181A18] placeholder:text-stone-500 focus:border-[#0E7C5B] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500"
-                />
-                <input
-                  id="ai-key-input"
-                  type="password"
-                  value={settings.aiApiKey}
-                  onChange={(e) =>
-                    onUpdateSettings({ ...settings, aiApiKey: e.target.value })
-                  }
-                  placeholder="API Key (chỉ lưu tại trình duyệt của bạn)"
-                  aria-label="API Key cho AI Vision"
-                  className="h-11 rounded-xl border border-stone-300 bg-[#FAF9F6] px-3 text-sm text-[#181A18] placeholder:text-stone-500 focus:border-[#0E7C5B] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500"
-                />
+                <select
+                  id="ai-provider-select"
+                  value={settings.aiProvider}
+                  onChange={(e) => {
+                    const provider = e.target.value as AiProvider;
+                    const defaultModel =
+                      provider === "gemini"
+                        ? "gemini-2.5-flash"
+                        : provider === "openai"
+                        ? "gpt-4o-mini"
+                        : settings.aiModel;
+                    onUpdateSettings({
+                      ...settings,
+                      aiProvider: provider,
+                      aiModel: defaultModel,
+                    });
+                  }}
+                  className="h-11 rounded-xl border border-stone-300 bg-[#FAF9F6] px-3 text-sm text-[#181A18] focus:border-[#0E7C5B] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                >
+                  <option value="local">Tesseract OCR (Miễn phí trên máy)</option>
+                  <option value="gemini">Google Gemini Vision (API Key)</option>
+                  <option value="openai">OpenAI ChatGPT Vision (API Key)</option>
+                  <option value="server">
+                    Server Vercel (.env{" "}
+                    {serverVisionStatus?.hasGemini || serverVisionStatus?.hasOpenAI
+                      ? "- Đã cấu hình"
+                      : "- Chưa có key"}
+                    )
+                  </option>
+                  <option value="custom">Custom OpenAI-Compatible</option>
+                </select>
+
+                {(settings.aiProvider === "gemini" ||
+                  settings.aiProvider === "openai" ||
+                  settings.aiProvider === "custom") && (
+                  <>
+                    {settings.aiProvider === "custom" && (
+                      <input
+                        id="ai-endpoint-input"
+                        type="url"
+                        value={settings.aiApiEndpoint}
+                        onChange={(e) =>
+                          onUpdateSettings({
+                            ...settings,
+                            aiApiEndpoint: e.target.value,
+                          })
+                        }
+                        placeholder="https://api.openai.com/v1"
+                        aria-label="Endpoint API"
+                        className="h-11 rounded-xl border border-stone-300 bg-[#FAF9F6] px-3 text-sm text-[#181A18] placeholder:text-stone-500 focus:border-[#0E7C5B] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500"
+                      />
+                    )}
+                    <input
+                      id="ai-key-input"
+                      type="password"
+                      value={settings.aiApiKey}
+                      onChange={(e) =>
+                        onUpdateSettings({ ...settings, aiApiKey: e.target.value })
+                      }
+                      placeholder={
+                        settings.aiProvider === "gemini"
+                          ? "Gemini API Key (AIza...)"
+                          : "OpenAI API Key (sk-...)"
+                      }
+                      aria-label="API Key cho AI Vision"
+                      className="h-11 rounded-xl border border-stone-300 bg-[#FAF9F6] px-3 text-sm text-[#181A18] placeholder:text-stone-500 focus:border-[#0E7C5B] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500"
+                    />
+                    <input
+                      id="ai-model-input"
+                      type="text"
+                      value={settings.aiModel}
+                      onChange={(e) =>
+                        onUpdateSettings({ ...settings, aiModel: e.target.value })
+                      }
+                      placeholder="Tên model (vd: gemini-2.5-flash hoặc gpt-4o-mini)"
+                      aria-label="Tên model Vision"
+                      className="h-10 rounded-xl border border-stone-300 bg-[#FAF9F6] px-3 font-mono-meta text-xs text-[#181A18] placeholder:text-stone-500 focus:border-[#0E7C5B] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500"
+                    />
+                  </>
+                )}
+
+                {settings.aiProvider === "server" && (
+                  <p className="text-xs text-stone-500 dark:text-zinc-400">
+                    Dùng biến môi trường GEMINI_API_KEY hoặc OPENAI_API_KEY trên Vercel để không lộ key trên trình duyệt.
+                  </p>
+                )}
               </div>
             </div>
           </motion.div>
@@ -583,21 +705,68 @@ export function ScannerWorkspace({
             {/* Image Preview or Dropzone */}
             <div className="mt-4">
               {previewUrl ? (
-                <div className="relative overflow-hidden rounded-xl border border-stone-200 bg-stone-100 dark:border-zinc-800 dark:bg-zinc-950">
-                  <img
-                    src={previewUrl}
-                    alt="Ảnh đang quét từ vựng tiếng Trung"
-                    className="max-h-[340px] w-full object-contain"
-                  />
+                <div className="flex flex-col gap-2.5">
+                  <div className="relative overflow-hidden rounded-xl border border-stone-200 bg-stone-100 dark:border-zinc-800 dark:bg-zinc-950">
+                    <img
+                      src={
+                        showCleanedPreview && cleanedPreviewUrl
+                          ? cleanedPreviewUrl
+                          : previewUrl
+                      }
+                      alt="Ảnh đang quét từ vựng tiếng Trung"
+                      className="max-h-[340px] w-full object-contain"
+                    />
+                    {!isScanning && (
+                      <button
+                        type="button"
+                        onClick={resetScanner}
+                        className="mt-0 absolute top-3 right-3 inline-flex h-9 items-center gap-1.5 rounded-full border border-stone-300 bg-white/95 px-3 text-xs font-medium text-stone-800 backdrop-blur-sm transition-transform hover:bg-white active:scale-[0.98] dark:border-zinc-700 dark:bg-zinc-900/95 dark:text-zinc-100"
+                      >
+                        <Eraser size={14} weight="regular" aria-hidden="true" />
+                        <span>Quét ảnh khác</span>
+                      </button>
+                    )}
+                  </div>
+
                   {!isScanning && (
-                    <button
-                      type="button"
-                      onClick={resetScanner}
-                      className="mt-0 absolute top-3 right-3 inline-flex h-9 items-center gap-1.5 rounded-full border border-stone-300 bg-white/95 px-3 text-xs font-medium text-stone-800 backdrop-blur-sm transition-transform hover:bg-white active:scale-[0.98] dark:border-zinc-700 dark:bg-zinc-900/95 dark:text-zinc-100"
-                    >
-                      <Eraser size={14} weight="regular" aria-hidden="true" />
-                      <span>Quét ảnh khác</span>
-                    </button>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      {cleanedPreviewUrl ? (
+                        <button
+                          type="button"
+                          onClick={() => setShowCleanedPreview((v) => !v)}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-full border border-stone-300 bg-[#FAF9F6] px-3 text-xs font-medium text-stone-700 hover:border-[#0E7C5B] dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200"
+                        >
+                          <Eye size={14} aria-hidden="true" />
+                          <span>
+                            {showCleanedPreview
+                              ? "Xem ảnh gốc"
+                              : "Xem ảnh đã xóa nền"}
+                          </span>
+                        </button>
+                      ) : (
+                        <span className="text-xs text-stone-500 dark:text-zinc-400">
+                          Đang hiển thị ảnh gốc
+                        </span>
+                      )}
+
+                      {lastImageRef.current && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (lastImageRef.current) {
+                              void processImageBlob(
+                                lastImageRef.current.blob,
+                                lastImageRef.current.label
+                              );
+                            }
+                          }}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-full border border-stone-300 bg-[#FAF9F6] px-3 text-xs font-medium text-stone-700 hover:border-[#0E7C5B] dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200"
+                        >
+                          <ArrowsClockwise size={14} aria-hidden="true" />
+                          <span>Quét lại ảnh này</span>
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               ) : (

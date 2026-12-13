@@ -57,10 +57,14 @@ export interface SavedFlashcard extends VocabEntry {
   sourceImageLabel?: string;
 }
 
+export type AiProvider = "local" | "gemini" | "openai" | "custom" | "server";
+
 export interface ScannerSettings {
   ocrScript: "chi_sim" | "chi_tra" | "chi_sim+chi_tra";
   speechRate: number;
   showToneColors: boolean;
+  removeBackground: boolean;
+  aiProvider: AiProvider;
   aiApiEndpoint: string;
   aiApiKey: string;
   aiModel: string;

@@ -1,13 +1,19 @@
+import { pinyin } from "pinyin-pro";
 import { createWorker, type Worker } from "tesseract.js";
 import {
   analyzeVocabularyFromText,
+  buildCharBreakdowns,
   containsChinese,
   detectScriptMode,
   segmentChineseText,
 } from "./chinese-analyzer";
-import type { ScanLineResult, ScanResult, ScannerSettings, VocabEntry } from "./types";
-import { buildCharBreakdowns } from "./chinese-analyzer";
-import { pinyin } from "pinyin-pro";
+import { preprocessImageForScanning } from "./image-preprocess";
+import type {
+  ScanLineResult,
+  ScanResult,
+  ScannerSettings,
+  VocabEntry,
+} from "./types";
 
 export interface OcrProgressUpdate {
   stage: "preparing" | "loading-model" | "recognizing" | "analyzing";
@@ -15,39 +21,28 @@ export interface OcrProgressUpdate {
   message: string;
 }
 
-/**
- * Downscales and enhances contrast on a temporary canvas before OCR
- * so phone camera photos (often 12MP+) process fast and accurately on mobile.
- */
-async function preprocessImageForOcr(source: Blob | File): Promise<HTMLCanvasElement> {
-  const bitmapUrl = URL.createObjectURL(source);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error("Không thể đọc dữ liệu ảnh"));
-      el.src = bitmapUrl;
-    });
-
-    const maxDim = 1600;
-    const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-    const targetW = Math.max(1, Math.round(img.width * scale));
-    const targetH = Math.max(1, Math.round(img.height * scale));
-
-    const canvas = document.createElement("canvas");
-    canvas.width = targetW;
-    canvas.height = targetH;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("Canvas 2D context unavailable");
-
-    ctx.drawImage(img, 0, 0, targetW, targetH);
-    return canvas;
-  } finally {
-    URL.revokeObjectURL(bitmapUrl);
-  }
+export interface ExtendedScanResult extends ScanResult {
+  cleanedPreviewBlob?: Blob;
+  wasInverted?: boolean;
 }
 
-async function fileToBase64DataUrl(file: Blob): Promise<string> {
+interface VisionJsonPayload {
+  rawText?: string;
+  lines?: string[];
+  vocab?: Array<{
+    hanzi: string;
+    meaningVi?: string;
+    partOfSpeech?: string;
+    hskLevel?: number | null;
+    exampleZh?: string;
+    exampleVi?: string;
+  }>;
+}
+
+const VISION_PROMPT =
+  'Extract all Chinese text from the image and return valid JSON only with this exact shape: {"rawText": "...", "lines": ["..."], "vocab": [{"hanzi": "...", "meaningVi": "...", "partOfSpeech": "...", "hskLevel": 1, "exampleZh": "...", "exampleVi": "..."}]}. Translate meanings into natural Vietnamese.';
+
+async function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -55,101 +50,32 @@ async function fileToBase64DataUrl(file: Blob): Promise<string> {
       else reject(new Error("Không thể mã hóa ảnh"));
     };
     reader.onerror = () => reject(new Error("Lỗi đọc file ảnh"));
-    reader.readAsDataURL(file);
+    reader.readAsDataURL(blob);
   });
 }
 
-/**
- * Optional AI Vision API scan when the user supplies their own OpenAI-compatible
- * endpoint and key in Settings.
- */
-export async function runAiVisionScan(
-  image: Blob,
+function parseJsonSafely(text: string): VisionJsonPayload {
+  const cleaned = text
+    .trim()
+    .replace(/^```json\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/```$/i, "")
+    .trim();
+  return JSON.parse(cleaned) as VisionJsonPayload;
+}
+
+function buildScanResultFromVision(
+  parsed: VisionJsonPayload,
   sourceName: string,
-  settings: ScannerSettings,
-  onProgress?: (update: OcrProgressUpdate) => void
-): Promise<ScanResult> {
-  const startedAt = performance.now();
-  onProgress?.({
-    stage: "preparing",
-    progress: 25,
-    message: "Đang nén ảnh để gửi tới mô hình Vision...",
-  });
-
-  const dataUrl = await fileToBase64DataUrl(image);
-  const endpoint = settings.aiApiEndpoint.trim().replace(/\/+$/, "");
-  const url = endpoint.endsWith("/chat/completions")
-    ? endpoint
-    : `${endpoint}/chat/completions`;
-
-  onProgress?.({
-    stage: "recognizing",
-    progress: 55,
-    message: "Đang phân tích chữ Hán và ngữ cảnh...",
-  });
-
-  const response = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${settings.aiApiKey.trim()}`,
-    },
-    body: JSON.stringify({
-      model: settings.aiModel || "gpt-4o-mini",
-      temperature: 0.1,
-      response_format: { type: "json_object" },
-      messages: [
-        {
-          role: "system",
-          content:
-            'Extract all Chinese text from the image and return JSON: {"rawText": "...", "lines": ["..."], "vocab": [{"hanzi": "...", "meaningVi": "...", "partOfSpeech": "...", "hskLevel": 1, "exampleZh": "...", "exampleVi": "..."}]}. Output valid JSON only.',
-        },
-        {
-          role: "user",
-          content: [
-            {
-              type: "text",
-              text: "Quét chữ tiếng Trung trong ảnh và liệt kê từ vựng kèm nghĩa tiếng Việt tự nhiên.",
-            },
-            {
-              type: "image_url",
-              image_url: { url: dataUrl },
-            },
-          ],
-        },
-      ],
-    }),
-  });
-
-  if (!response.ok) {
-    const errText = await response.text().catch(() => "");
-    throw new Error(`Vision API lỗi (${response.status}): ${errText.slice(0, 140)}`);
-  }
-
-  const payload = await response.json();
-  const content = payload?.choices?.[0]?.message?.content;
-  if (!content) {
-    throw new Error("Vision API không trả về dữ liệu văn bản.");
-  }
-
-  const parsed = JSON.parse(content) as {
-    rawText?: string;
-    lines?: string[];
-    vocab?: Array<{
-      hanzi: string;
-      meaningVi?: string;
-      partOfSpeech?: string;
-      hskLevel?: number | null;
-      exampleZh?: string;
-      exampleVi?: string;
-    }>;
-  };
-
+  startedAt: number,
+  cleanedPreviewBlob?: Blob,
+  wasInverted?: boolean
+): ExtendedScanResult {
   const rawText = parsed.rawText ?? (parsed.lines ?? []).join("\n");
   const lines: ScanLineResult[] = (parsed.lines ?? rawText.split(/\n+/)).map(
     (lineText) => ({
       text: lineText.trim(),
-      confidence: 96,
+      confidence: 98,
       words: segmentChineseText(lineText),
     })
   );
@@ -186,24 +112,208 @@ export async function runAiVisionScan(
     createdAt: Date.now(),
     sourceName,
     rawText,
-    confidence: 96,
+    confidence: 98,
     durationMs: Math.round(performance.now() - startedAt),
     scriptMode: detectScriptMode(rawText),
     lines,
     vocab,
     mode: "ai-vision",
+    cleanedPreviewBlob,
+    wasInverted,
   };
 }
 
 /**
- * Runs 100% browser-based Tesseract OCR for Simplified & Traditional Chinese.
+ * Runs Vision AI scan via Google Gemini, OpenAI ChatGPT, Custom endpoint,
+ * or Vercel server-side /api/vision route.
+ */
+export async function runAiVisionScan(
+  image: Blob,
+  sourceName: string,
+  settings: ScannerSettings,
+  onProgress?: (update: OcrProgressUpdate) => void
+): Promise<ExtendedScanResult> {
+  const startedAt = performance.now();
+
+  onProgress?.({
+    stage: "preparing",
+    progress: 22,
+    message: settings.removeBackground
+      ? "Đang xóa nền và tối ưu ảnh trước khi gửi AI..."
+      : "Đang nén ảnh để gửi tới mô hình Vision...",
+  });
+
+  const processed = await preprocessImageForScanning(image, {
+    removeBackground: settings.removeBackground,
+    maxDimension: 1600,
+  });
+
+  const imageForApi = settings.removeBackground ? processed.previewBlob : image;
+  const dataUrl = await blobToDataUrl(imageForApi);
+
+  onProgress?.({
+    stage: "recognizing",
+    progress: 55,
+    message: "Đang đọc chữ Hán và dịch nghĩa theo ngữ cảnh...",
+  });
+
+  if (settings.aiProvider === "server") {
+    const res = await fetch("/api/vision", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ imageDataUrl: dataUrl }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data?.error || `Server Vision lỗi (${res.status})`);
+    }
+    return buildScanResultFromVision(
+      data.result as VisionJsonPayload,
+      sourceName,
+      startedAt,
+      settings.removeBackground ? processed.previewBlob : undefined,
+      processed.wasInverted
+    );
+  }
+
+  if (settings.aiProvider === "gemini") {
+    const apiKey = settings.aiApiKey.trim();
+    if (!apiKey) {
+      throw new Error("Vui lòng nhập Gemini API Key trong mục Tùy chỉnh OCR.");
+    }
+    const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+    if (!match) throw new Error("Định dạng ảnh không hợp lệ.");
+
+    const model = settings.aiModel.trim() || "gemini-2.5-flash";
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
+        apiKey
+      )}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                {
+                  text: `${VISION_PROMPT}\n\nQuét toàn bộ chữ tiếng Trung trong ảnh và trả về JSON.`,
+                },
+                {
+                  inlineData: {
+                    mimeType: match[1],
+                    data: match[2],
+                  },
+                },
+              ],
+            },
+          ],
+          generationConfig: {
+            temperature: 0.1,
+            responseMimeType: "application/json",
+          },
+        }),
+      }
+    );
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      throw new Error(`Gemini API lỗi (${res.status}): ${errText.slice(0, 140)}`);
+    }
+
+    const payload = await res.json();
+    const content = payload?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!content) {
+      throw new Error("Gemini không trả về kết quả văn bản.");
+    }
+
+    return buildScanResultFromVision(
+      parseJsonSafely(content),
+      sourceName,
+      startedAt,
+      settings.removeBackground ? processed.previewBlob : undefined,
+      processed.wasInverted
+    );
+  }
+
+  // OpenAI ChatGPT or Custom OpenAI-compatible endpoint
+  const endpoint =
+    settings.aiProvider === "openai"
+      ? "https://api.openai.com/v1/chat/completions"
+      : (() => {
+          const ep = settings.aiApiEndpoint.trim().replace(/\/+$/, "");
+          return ep.endsWith("/chat/completions") ? ep : `${ep}/chat/completions`;
+        })();
+
+  const apiKey = settings.aiApiKey.trim();
+  if (!apiKey) {
+    throw new Error("Vui lòng nhập API Key trong mục Tùy chỉnh OCR.");
+  }
+
+  const model =
+    settings.aiModel.trim() ||
+    (settings.aiProvider === "openai" ? "gpt-4o-mini" : "gpt-4o-mini");
+
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      temperature: 0.1,
+      response_format: { type: "json_object" },
+      messages: [
+        { role: "system", content: VISION_PROMPT },
+        {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: "Quét chữ tiếng Trung trong ảnh và liệt kê từ vựng kèm nghĩa tiếng Việt tự nhiên.",
+            },
+            {
+              type: "image_url",
+              image_url: { url: dataUrl },
+            },
+          ],
+        },
+      ],
+    }),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text().catch(() => "");
+    throw new Error(`Vision API lỗi (${response.status}): ${errText.slice(0, 140)}`);
+  }
+
+  const payload = await response.json();
+  const content = payload?.choices?.[0]?.message?.content;
+  if (!content) {
+    throw new Error("Vision API không trả về dữ liệu văn bản.");
+  }
+
+  return buildScanResultFromVision(
+    parseJsonSafely(content),
+    sourceName,
+    startedAt,
+    settings.removeBackground ? processed.previewBlob : undefined,
+    processed.wasInverted
+  );
+}
+
+/**
+ * Runs 100% browser-based Tesseract OCR for Simplified & Traditional Chinese,
+ * with optional adaptive background removal for noisy photos.
  */
 export async function runLocalChineseOcr(
   image: Blob,
   sourceName: string,
   lang: ScannerSettings["ocrScript"],
+  removeBackground: boolean,
   onProgress?: (update: OcrProgressUpdate) => void
-): Promise<ScanResult> {
+): Promise<ExtendedScanResult> {
   const startedAt = performance.now();
   let worker: Worker | null = null;
 
@@ -211,10 +321,15 @@ export async function runLocalChineseOcr(
     onProgress?.({
       stage: "preparing",
       progress: 8,
-      message: "Đang tối ưu kích thước ảnh trước khi quét...",
+      message: removeBackground
+        ? "Đang xóa nền và làm sắc nét chữ Hán..."
+        : "Đang tối ưu kích thước ảnh trước khi quét...",
     });
 
-    const canvas = await preprocessImageForOcr(image);
+    const processed = await preprocessImageForScanning(image, {
+      removeBackground,
+      maxDimension: 1600,
+    });
 
     onProgress?.({
       stage: "loading-model",
@@ -241,7 +356,7 @@ export async function runLocalChineseOcr(
     });
 
     const { data } = await worker.recognize(
-      canvas,
+      processed.canvas,
       { rotateAuto: true },
       { text: true, blocks: true }
     );
@@ -299,6 +414,8 @@ export async function runLocalChineseOcr(
       lines: extractedLines,
       vocab,
       mode: "local-ocr",
+      cleanedPreviewBlob: removeBackground ? processed.previewBlob : undefined,
+      wasInverted: processed.wasInverted,
     };
   } finally {
     if (worker) {

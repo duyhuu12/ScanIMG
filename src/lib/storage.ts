@@ -8,9 +8,11 @@ export const DEFAULT_SETTINGS: ScannerSettings = {
   ocrScript: "chi_sim+chi_tra",
   speechRate: 0.9,
   showToneColors: true,
+  removeBackground: true,
+  aiProvider: "local",
   aiApiEndpoint: "",
   aiApiKey: "",
-  aiModel: "gpt-4o-mini",
+  aiModel: "gemini-2.5-flash",
 };
 
 export function loadFlashcards(): SavedFlashcard[] {
