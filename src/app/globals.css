@@ -31,3 +31,8 @@ body {
 .font-mono-meta {
   font-family: var(--font-mono);
 }
+@keyframes photo-dissolve {
+  0% { opacity: 1; filter: none; }
+  35% { opacity: 0.9; filter: blur(1px); }
+  100% { opacity: 0; filter: blur(7px); }
+}

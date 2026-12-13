@@ -75,6 +75,7 @@ export function ScannerWorkspace({
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [cleanedPreviewUrl, setCleanedPreviewUrl] = useState<string | null>(null);
   const [showCleanedPreview, setShowCleanedPreview] = useState(false);
+  const [isDissolving, setIsDissolving] = useState(false);
   const lastImageRef = useRef<{ blob: Blob; label: string } | null>(null);
   const [serverVisionStatus, setServerVisionStatus] = useState<{
     hasGemini: boolean;
@@ -149,6 +150,7 @@ export function ScannerWorkspace({
         return null;
       });
       setShowCleanedPreview(false);
+      setIsDissolving(settings.removeBackground && !reduce);
       setErrorMsg(null);
       setIsScanning(true);
       setSelectedWord(null);
@@ -191,6 +193,7 @@ export function ScannerWorkspace({
       } finally {
         setIsScanning(false);
         setProgress(null);
+        setIsDissolving(false);
       }
     },
     [onScanComplete, settings]
@@ -716,6 +719,16 @@ export function ScannerWorkspace({
                       alt="Ảnh đang quét từ vựng tiếng Trung"
                       className="max-h-[340px] w-full object-contain"
                     />
+                    {isDissolving && !reduce && (
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 bg-contain bg-center bg-no-repeat"
+                        style={{
+                          backgroundImage: `url("${previewUrl}")`,
+                          animation: "photo-dissolve 1800ms steps(8, end) forwards",
+                        }}
+                      />
+                    )}
                     {!isScanning && (
                       <button
                         type="button"
